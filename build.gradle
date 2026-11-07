@@ -47,6 +47,9 @@ tasks.withType(Test).configureEach {
     useJUnitPlatform()
     jvmArgs '--enable-native-access=ALL-UNNAMED'
     maxHeapSize = '1g'
+    // A hung test fails after 10 minutes with its stack trace, rather than holding the build.
+    systemProperty 'junit.jupiter.execution.timeout.default', '10m'
+    systemProperty 'junit.jupiter.execution.timeout.thread.mode.default', 'SEPARATE_THREAD'
     testLogging {
         events 'passed', 'skipped', 'failed'
         exceptionFormat = 'full'
