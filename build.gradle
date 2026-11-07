@@ -1,0 +1,54 @@
+plugins {
+    id 'java'
+}
+
+group = 'com.example'
+version = '0.1.0'
+
+repositories {
+    mavenCentral()
+    // JuLC with ADR-071, built from source until it is published (.github/ci/build-julc.sh).
+    mavenLocal()
+    // BloxBean Maven repository: JOUST development snapshots.
+    maven {
+        url = uri('https://repo.bloxbean.org/maven/snapshots')
+        mavenContent { snapshotsOnly() }
+    }
+}
+
+java {
+    toolchain { languageVersion = JavaLanguageVersion.of(25) }
+}
+
+dependencies {
+    // The runtime: generated clients, StateRuntime, Compose, WalletAccount (cardano-client-lib comes with it).
+    implementation "org.julclang:julc-state-runtime:${joustVersion}"
+    // The DevKit helper reads Yaci Store through cardano-client-lib's Blockfrost-compatible backend.
+    implementation "com.bloxbean.cardano:cardano-client-backend-blockfrost:${cardanoClientLibVersion}"
+
+    // @StateContract -> <Name>Validator (compiled by JuLC) + <Name>Client. JuLC compiles the validator against
+    // JOUST's on-chain sources, shipped as the `onchain` jar of julc-state-api.
+    annotationProcessor "org.julclang:julc-state-processor:${joustVersion}"
+    annotationProcessor "org.julclang:julc-state-api:${joustVersion}:onchain"
+    annotationProcessor "org.julclang:julc-annotation-processor:${julcVersion}"
+
+    testImplementation "org.julclang:julc-state-testkit:${joustVersion}"
+    testImplementation platform('org.junit:junit-bom:5.11.4')
+    testImplementation 'org.junit.jupiter:junit-jupiter'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+    options.compilerArgs << '-parameters'
+}
+
+tasks.withType(Test).configureEach {
+    useJUnitPlatform()
+    jvmArgs '--enable-native-access=ALL-UNNAMED'
+    maxHeapSize = '1g'
+    testLogging {
+        events 'passed', 'skipped', 'failed'
+        exceptionFormat = 'full'
+    }
+}
