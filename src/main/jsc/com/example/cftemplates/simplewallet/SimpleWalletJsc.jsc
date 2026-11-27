@@ -1,0 +1,60 @@
+jsc 1
+package com.example.cftemplates.simplewallet
+
+// The .jsc twin of SimpleWallet.java. CF template "simple wallet": owner-controlled funds, paid out only against
+// payment intents the owner approved. One instance holds the funds and the list of approved intents; the owner
+// proposes and cancels intents, and anyone (a relayer) may execute an approved one, which pays its recipient and
+// removes it.
+contract SimpleWalletJsc(maxDatumBytes = 1024) {
+  type Payment = { id: Int, recipient: Key, amount: Int, memo: Bytes }
+
+  state { owner: Key, nextId: Int, intents: List<Payment> }
+
+  init() payable {
+    return { owner: caller, nextId: 0, intents: [] }
+  }
+
+  // Anyone may fund the wallet.
+  action deposit() payable {
+    require(received > 0, "deposit some ada")
+    return state
+  }
+
+  // The owner approves a payment of `amount` to `recipient`.
+  action propose(recipient: Key, amount: Int, memo: Bytes) only owner {
+    require(amount > 0, "the amount must be positive")
+    return { ...state, nextId: nextId + 1, intents: intents.concat([Payment { id: nextId, recipient, amount, memo }]) }
+  }
+
+  // Anyone executes an approved intent: its recipient is paid from the wallet and the intent is used up.
+  action execute(intentId: Int) open {
+    match intents.find(i => i.id == intentId) {
+      Some(i) => {
+        require(i.amount <= balance, "the wallet cannot cover the intent")
+        pay(i.recipient, i.amount)
+      }
+      None => require(false, "no such intent")
+    }
+    return { ...state, intents: intents.filter(i => i.id != intentId) }
+  }
+
+  // The owner withdraws an approved intent.
+  action cancel(intentId: Int) only owner {
+    require(intents.any(i => i.id == intentId), "no such intent")
+    return { ...state, intents: intents.filter(i => i.id != intentId) }
+  }
+
+  // The owner takes funds out directly.
+  action withdraw(amount: Int) only owner {
+    require(amount > 0 && amount <= balance, "amount outside the balance")
+    pay(owner, amount)
+    return state
+  }
+
+  // The owner closes the wallet and takes everything.
+  destroy close() only owner {
+    pay(owner, balance)
+  }
+
+  view pending(): Int = intents.length
+}

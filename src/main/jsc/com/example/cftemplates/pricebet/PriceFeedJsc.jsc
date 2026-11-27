@@ -1,0 +1,24 @@
+jsc 1
+package com.example.cftemplates.pricebet
+
+// The .jsc twin of PriceFeed.java: the oracle side of CF template "price bet". An operator posts a price and the time
+// until which it is valid; readers (PriceBetJsc) read it from a reference input and check that it is still valid.
+contract PriceFeedJsc(maxDatumBytes = 96) {
+  state { operator: Key, price: Int, validUntil: Int }
+
+  // The caller becomes the feed's operator.
+  init(price: Int, validUntil: Int) {
+    require(price > 0, "price must be positive")
+    return { operator: caller, price, validUntil }
+  }
+
+  // Only the operator posts a new price, valid until `until` (POSIX ms).
+  action post(newPrice: Int, until: Int) only operator {
+    require(newPrice > 0, "price must be positive")
+    return { ...state, price: newPrice, validUntil: until }
+  }
+
+  destroy close() only operator {
+    pay(operator, balance)
+  }
+}

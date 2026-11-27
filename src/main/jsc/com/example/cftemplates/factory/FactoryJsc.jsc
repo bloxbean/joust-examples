@@ -1,0 +1,41 @@
+jsc 1
+package com.example.cftemplates.factory
+
+import { length } from "std/bytes"
+
+// The .jsc twin of Factory.java. CF template "factory": a factory that alone authorizes the creation of products and
+// keeps track of them. Each product is an owned object under the factory instance (its own UTxO, its token under the
+// factory's policy); creating one reads the factory by reference (shared) and requires its owner's signature, so the
+// factory is never spent and products are created in parallel. The factory's products are its objects on chain.
+contract FactoryJsc(maxDatumBytes = 128) {
+  state { owner: Key }
+
+  owned Product { holder: Key, name: Bytes }
+
+  init() {
+    return { owner: caller }
+  }
+
+  // The factory's owner hands the factory to another key.
+  action handOver(next: Key) only owner {
+    return { owner: next }
+  }
+
+  // Only the factory's owner creates a product, for `holder`.
+  owned init Product.create(factory: shared, name: Bytes, holder: Key) {
+    require(caller == factory.owner, "only the factory's owner creates products")
+    require(length(name) > 0 && length(name) <= 32, "a product name has 1 to 32 bytes")
+    return { holder, name }
+  }
+
+  // The product's holder renames it.
+  owned action Product.rename(newName: Bytes) only holder {
+    require(length(newName) > 0 && length(newName) <= 32, "a product name has 1 to 32 bytes")
+    return { ...state, name: newName }
+  }
+
+  // The product's holder retires it and takes its deposit (the escape hatch: no factory state needed).
+  owned destroy Product.retire() only holder {
+    pay(holder, balance)
+  }
+}

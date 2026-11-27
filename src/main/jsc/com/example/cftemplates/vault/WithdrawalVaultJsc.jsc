@@ -1,0 +1,60 @@
+jsc 1
+package com.example.cftemplates.vault
+
+import { windowEnd } from "std/time"
+
+// The .jsc twin of WithdrawalVault.java. CF template "vault": a two-phase, delayed withdrawal. The owner requests an
+// amount, waits waitTime, then completes the withdrawal; until then the owner can cancel. A thief who steals the
+// owner's key must wait out waitTime in the open, and the owner sees the request and cancels it.
+// pending is the requested amount (None: no request) and since the time of the request. They are two fields, not
+// one Option of a record as in Java: since is a time field (set from windowEnd()), and the time rule (D11) taints a
+// whole record that holds a time value, which would make the amount a time value too.
+// total tracks the funds beyond the min-ADA deposit (the validator's exact value accounting keeps it equal to what
+// the vault holds), so close can tell an empty vault.
+contract WithdrawalVaultJsc(maxDatumBytes = 160) {
+  state { owner: Key, waitTime: Int, total: Int, pending: Option<Int>, since: Int }
+
+  // The owner opens a vault with a wait time (ms) and, optionally, a first deposit.
+  init(waitTime: Int) payable {
+    require(waitTime > 0, "the wait time must be positive")
+    return { owner: caller, waitTime, total: received, pending: None, since: 0 }
+  }
+
+  // Anyone can add funds.
+  action deposit() payable {
+    require(received > 0, "deposit some ada")
+    return { ...state, total: total + received }
+  }
+
+  // Phase 1: the owner asks for amount. The wait counts from the window's end, the latest the call could happen.
+  action request(amount: Int) only owner {
+    require(pending == None, "a request is already pending")
+    require(amount > 0 && amount <= total, "bad amount")
+    return { ...state, pending: Some(amount), since: windowEnd() }
+  }
+
+  // Phase 2: once waitTime has passed since the request, the owner takes the amount.
+  action complete() only owner {
+    const amount = pending ?? 0
+    require(amount > 0, "no pending request")
+    require(after(since + waitTime), "the wait time has not passed")
+    pay(owner, amount)
+    return { ...state, total: total - amount, pending: None }
+  }
+
+  // The owner drops a pending request (for instance one a thief made).
+  action cancel() only owner {
+    require(pending != None, "no pending request")
+    return { ...state, pending: None }
+  }
+
+  // An empty vault with no pending request: the owner takes the min-ADA deposit back.
+  destroy close() only owner {
+    require(pending == None, "a request is pending")
+    require(total == 0, "withdraw the funds first")
+    pay(owner, balance)
+  }
+
+  view total(): Int = total
+  view pendingAmount(): Int = pending ?? 0
+}

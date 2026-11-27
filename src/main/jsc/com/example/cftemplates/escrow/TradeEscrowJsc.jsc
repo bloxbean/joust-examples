@@ -1,0 +1,62 @@
+jsc 1
+package com.example.cftemplates.escrow
+
+// The .jsc twin of TradeEscrow.java. CF template "escrow": a two-phase peer-to-peer swap. The initiator locks an
+// amount (init), a recipient locks theirs (deposit), then both sign to swap the amounts (complete: a 2-of-2 quorum
+// over the signers the state keeps), or either party cancels and each takes their own amount back. The CF datum's
+// Initiation / ActiveEscrow phases are the presence of the recipient.
+contract TradeEscrowJsc(maxDatumBytes = 192) {
+  state {
+    initiator: Key,
+    initiatorAmount: Int,
+    recipient: Option<Key>,
+    recipientAmount: Int,
+    signers: List<Key>,
+    threshold: Int
+  }
+
+  // The initiator locks their side of the trade.
+  init() payable {
+    require(received > 0, "lock some ada")
+    return { initiator: caller, initiatorAmount: received, recipient: None, recipientAmount: 0, signers: [caller], threshold: 1 }
+  }
+
+  // The recipient locks their side; from now on both must sign to complete. Quorum keys are kept strictly ascending.
+  action deposit() payable {
+    require(recipient == None, "a recipient has already deposited")
+    require(caller != initiator, "the initiator cannot be the recipient")
+    require(received > 0, "deposit some ada")
+    const both = caller < initiator ? [caller, initiator] : [initiator, caller]
+    return { ...state, recipient: Some(caller), recipientAmount: received, signers: both, threshold: 2 }
+  }
+
+  // Both parties sign: the initiator receives the recipient's amount (and the deposit), the recipient the initiator's.
+  destroy complete() quorum signers threshold {
+    match recipient {
+      Some(counterparty) => {
+        pay(counterparty, initiatorAmount)
+        pay(initiator, balance - initiatorAmount)
+      }
+      None => require(false, "no recipient has deposited yet")
+    }
+  }
+
+  // Before a deposit only the initiator cancels; after it either party does. Each takes their own amount back.
+  destroy cancel() open {
+    match recipient {
+      Some(counterparty) => {
+        require(caller == initiator || caller == counterparty, "only a party to the trade can cancel")
+        pay(counterparty, recipientAmount)
+        pay(initiator, balance - recipientAmount)
+      }
+      None => {
+        require(caller == initiator, "only the initiator can cancel before a deposit")
+        pay(initiator, balance)
+      }
+    }
+  }
+
+  view isActive(): Bool = recipient != None
+  view lockedByInitiator(): Int = initiatorAmount
+  view lockedByRecipient(): Int = recipientAmount
+}

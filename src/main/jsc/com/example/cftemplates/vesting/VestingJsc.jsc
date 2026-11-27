@@ -1,0 +1,29 @@
+jsc 1
+package com.example.cftemplates.vesting
+
+// The .jsc twin of Vesting.java. CF template "vesting": funds locked for a beneficiary until a time; the owner may
+// take them back at any time. The owner (the caller of init) names the beneficiary and lockUntil (POSIX ms). The
+// beneficiary claims everything once the whole validity window is after lockUntil; the owner reclaims everything
+// whenever they like. Both end the instance.
+contract VestingJsc(maxDatumBytes = 128) {
+  state { owner: Key, beneficiary: Key, lockUntil: Int }
+
+  // The owner locks the first funds for the beneficiary.
+  init(beneficiary: Key, lockUntil: Int) payable {
+    require(received > 0, "lock some ada")
+    return { owner: caller, beneficiary, lockUntil }
+  }
+
+  // The beneficiary takes everything, once lockUntil has passed.
+  destroy claim() only beneficiary after lockUntil {
+    pay(beneficiary, balance)
+  }
+
+  // The owner takes everything back, at any time.
+  destroy reclaim() only owner {
+    pay(owner, balance)
+  }
+
+  view unlocksAt(): Int = lockUntil
+  view beneficiaryKey(): Key = beneficiary
+}

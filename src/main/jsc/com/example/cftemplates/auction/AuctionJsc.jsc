@@ -1,0 +1,71 @@
+jsc 1
+package com.example.cftemplates.auction
+
+import { isEmpty } from "std/value"
+
+// The .jsc twin of Auction.java. CF template "auction": an English auction of a native asset for ADA.
+// The seller opens the auction (init) and puts the lot in (lot: an init cannot take native assets, JSC0426). Bids
+// before the expiration must beat the highest bid and the minimum; each new bid refunds the previous high bidder with
+// a payout. After the expiration anyone settles: the winner gets the lot (a send) and the seller everything else;
+// without bids only the seller settles, and the lot goes back to them.
+contract AuctionJsc(maxDatumBytes = 256, assetSlots = 1) {
+  state {
+    seller: Key, assetPolicy: Hash, assetName: Bytes, assetQty: Int, minBid: Int, expiration: Int,
+    highBidder: Option<Key>, highBid: Int
+  }
+
+  // Opens an auction of assetQty of (assetPolicy, assetName), ending at expiration (POSIX ms).
+  init(assetPolicy: Hash, assetName: Bytes, assetQty: Int, minBid: Int, expiration: Int) {
+    require(assetQty > 0, "auction at least one token")
+    require(minBid > 0, "the minimum bid must be positive")
+    require(before(expiration), "the auction must end in the future")
+    return { seller: caller, assetPolicy, assetName, assetQty, minBid, expiration, highBidder: None, highBid: 0 }
+  }
+
+  // The seller puts the lot in: exactly assetQty of the asset, once, and nothing else.
+  action lot() payable only seller before expiration {
+    require(isEmpty(funds.held), "the lot is already in")
+    require(received == 0, "the lot is the asset, not ada")
+    accept(Value.asset(assetPolicy, assetName, assetQty))
+    return state
+  }
+
+  // A bid of `received` lovelace: above the highest bid and at least the minimum; refunds the previous high bidder.
+  action bid() payable open before expiration {
+    require(funds.held.of(assetPolicy, assetName) == assetQty, "the lot is not in yet")
+    require(caller != seller, "the seller cannot bid")
+    require(received >= minBid && received > highBid, "bid at least the minimum and more than the highest bid")
+    accept(Value.none())
+    match highBidder {
+      Some(previous) => {
+        pay(previous, highBid)
+      }
+      None => {
+        require(highBid == 0, "no bidder, no bid")
+      }
+    }
+    return { ...state, highBidder: Some(caller), highBid: received }
+  }
+
+  // After the expiration: the winner gets the lot, the seller the bid and the deposit. Without bids only the seller
+  // settles, and takes the lot (if it was ever put in) and the deposit back.
+  destroy settle() open after expiration {
+    match highBidder {
+      Some(winner) => {
+        send(wallet(winner), funds.held)
+        pay(seller, balance)
+      }
+      None => {
+        require(caller == seller, "without bids only the seller settles")
+        if !isEmpty(funds.held) {
+          send(wallet(seller), funds.held)
+        }
+        pay(seller, balance)
+      }
+    }
+  }
+
+  view highestBid(): Int = highBid
+  view leader(): Option<Key> = highBidder
+  view ends(): Int = expiration
+}

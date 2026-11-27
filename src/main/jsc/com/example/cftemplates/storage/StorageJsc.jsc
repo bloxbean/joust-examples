@@ -1,0 +1,32 @@
+jsc 1
+package com.example.cftemplates.storage
+
+import { sha2_256 } from "std/crypto"
+import { length } from "std/bytes"
+import { windowStart } from "std/time"
+
+// The .jsc twin of Storage.java. CF template "storage": immutable on-chain records (audit snapshot commitments).
+// One instance per snapshot: its one-shot thread token is the snapshot's NFT, its state the immutable record. There is
+// no action and no destroy, so the record can never change and the UTxO can never be spent (the lowering warns that the
+// deposit is locked forever: that is the point). The views read it back.
+enum Kind { Daily, Monthly }
+
+contract StorageJsc(maxDatumBytes = 192, maxValidityMs = 120000) {
+  state { snapshotId: Bytes, kind: Kind, commitment: Bytes, publishedAt: Int, publisher: Key }
+
+  // Publishes a snapshot: a 1-64 byte id, a 32-byte commitment; stamped with the window's start (at most 2 minutes
+  // early: maxValidityMs) and the publisher.
+  init(snapshotId: Bytes, kind: Kind, commitment: Bytes) {
+    require(length(snapshotId) > 0 && length(snapshotId) <= 64, "the snapshot id must be 1 to 64 bytes")
+    require(length(commitment) == 32, "the commitment must be a 32-byte hash")
+    return { snapshotId, kind, commitment, publishedAt: windowStart(), publisher: caller }
+  }
+
+  view snapshot(): Bytes = snapshotId
+  view snapshotKind(): Kind = kind
+  view commitmentHash(): Bytes = commitment
+  view published(): Int = publishedAt
+  view publishedBy(): Key = publisher
+  // The CF template's asset name for the snapshot: sha2_256(snapshotId).
+  view recordId(): Bytes = sha2_256(snapshotId)
+}

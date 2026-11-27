@@ -1,0 +1,44 @@
+jsc 1
+package com.example.cftemplates.identity
+
+// The .jsc twin of Identity.java. CF template "decentralized identity": an identity has an owner and delegates,
+// each valid until a time. The owner transfers ownership and adds or removes delegates; anyone reads the identity
+// off chain through the views. The delegates are a Map<Key, Int> (key -> expiresAt, POSIX ms) in the datum, kept
+// in canonical order by the language.
+contract IdentityJsc(maxDatumBytes = 1024) {
+  state { owner: Key, delegates: Map<Key, Int> }
+
+  init() {
+    return { owner: caller, delegates: Map.empty() }
+  }
+
+  // The owner hands the identity to a new owner.
+  action transferOwner(newOwner: Key) only owner {
+    require(newOwner != owner, "already the owner")
+    return { ...state, owner: newOwner }
+  }
+
+  // The owner adds a delegate valid until expiresAt, which must be in the future.
+  action addDelegate(delegate: Key, expiresAt: Int) only owner {
+    require(!delegates.has(delegate), "already a delegate")
+    require(delegate != owner, "the owner cannot be a delegate")
+    require(before(expiresAt), "the delegation must expire in the future")
+    return { ...state, delegates: delegates.set(delegate, expiresAt) }
+  }
+
+  // The owner removes a delegate.
+  action removeDelegate(delegate: Key) only owner {
+    require(delegates.has(delegate), "not a delegate")
+    return { ...state, delegates: delegates.delete(delegate) }
+  }
+
+  // The owner ends the identity and takes the deposit back.
+  destroy close() only owner {
+    pay(owner, balance)
+  }
+
+  // Whether key is a delegate at time atTime (POSIX ms): present and not yet expired.
+  view isDelegate(key: Key, atTime: Int): Bool = (delegates.get(key) ?? 0) > atTime
+  view delegateCount(): Int = delegates.size
+  view ownerKey(): Key = owner
+}

@@ -1,0 +1,56 @@
+jsc 1
+package com.example.cftemplates.upgradeableproxy
+
+// The .jsc twin of UpgradeableProxy.java. CF template "upgradeable proxy": funds held by a proxy whose business rules
+// live in a swappable logic script, which the owner upgrades (V1 to V2) without moving the funds.
+// CF's state-token datum pointer is the `logic` credential; CF's withdrawal delegation is `authorized logic`: deposit and
+// withdraw need the logic script (ProxyLogicV1/V2.java) to run as a zero withdrawal approving this contract, instance
+// and action. The owner swaps the pointer and hands over ownership in two steps, the new owner signing the second.
+// Action tags (what a logic script approves): deposit 0, withdraw 1, upgrade 2, offerOwner 3, acceptOwner 4, close 5.
+contract UpgradeableProxyJsc(maxDatumBytes = 192) {
+  // version: upgrades so far; calls: business calls the logic approved; pending: the key offered ownership (the owner
+  // itself when no offer is open).
+  state { owner: Key, logic: Credential, version: Int, calls: Int, pending: Key }
+
+  // The owner deploys the proxy pointing at the first logic script's hash, with its first funds.
+  init(logic: Hash) payable {
+    require(received > 0, "fund the proxy")
+    return { owner: caller, logic: scriptCred(logic), version: 0, calls: 0, pending: caller }
+  }
+
+  // Adds funds; the active logic script must approve it.
+  action deposit() payable authorized logic {
+    require(received > 0, "deposit some ada")
+    return { ...state, calls: calls + 1 }
+  }
+
+  // Pays amount to `to`; the active logic script must approve it.
+  action withdraw(to: Key, amount: Int) authorized logic {
+    require(amount > 0 && amount <= balance, "amount out of range")
+    pay(to, amount)
+    return { ...state, calls: calls + 1 }
+  }
+
+  // The owner points the proxy at another logic script; the funds stay where they are.
+  action upgrade(newLogic: Hash) only owner {
+    return { ...state, logic: scriptCred(newLogic), version: version + 1 }
+  }
+
+  // The owner offers ownership to newOwner, who must accept (sign) before it takes effect.
+  action offerOwner(newOwner: Key) only owner {
+    return { ...state, pending: newOwner }
+  }
+
+  // The offered key signs and becomes the owner.
+  action acceptOwner() only pending {
+    return { ...state, owner: pending }
+  }
+
+  // The owner closes the proxy and takes everything.
+  destroy close() only owner {
+    pay(owner, balance)
+  }
+
+  view currentVersion(): Int = version
+  view approvedCalls(): Int = calls
+}
