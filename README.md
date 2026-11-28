@@ -1,6 +1,6 @@
 # joust-examples
 
-Examples for [JOUST](https://github.com/bloxbean/joust) (Java On UPLC STate): Cardano smart contracts written as a
+Examples for [JOUST](https://github.com/bloxbean/joust) : Cardano smart contracts written as a
 state record plus pure Java methods. The same method runs on the JVM, to build the transaction, and on-chain, compiled
 by [JuLC](https://github.com/bloxbean/julc), to validate it.
 
