@@ -1,0 +1,34 @@
+jsc 1
+package com.example.cftemplates.htlc
+
+import { sha2_256 } from "std/crypto"
+import { length } from "std/bytes"
+
+// The .jsc twin of Htlc.java. CF template "HTLC" (hash time-locked contract): whoever reveals the SHA-256 preimage
+// of secretHash before expiration takes the funds; after expiration only the owner can take them back. The secret
+// hash, the expiration (POSIX ms) and the owner (the caller of init) are the instance's state instead of script
+// parameters, so one script serves every HTLC.
+contract HtlcJsc(maxDatumBytes = 128) {
+  state { secretHash: Bytes, expiration: Int, owner: Key }
+
+  // The owner locks the funds behind a SHA-256 hash, until expiration.
+  init(secretHash: Bytes, expiration: Int) payable {
+    require(received > 0, "lock some ada")
+    require(length(secretHash) == 32, "the secret hash is a 32-byte SHA-256 digest")
+    require(before(expiration), "the expiration must be in the future")
+    return { secretHash, expiration, owner: caller }
+  }
+
+  // Anyone who knows the preimage takes everything, strictly before expiration. The caller signs and is paid.
+  destroy guess(answer: Bytes) open before expiration {
+    require(sha2_256(answer) == secretHash, "wrong answer")
+    pay(caller, balance)
+  }
+
+  // After expiration, the owner takes everything back.
+  destroy withdraw() only owner after expiration {
+    pay(owner, balance)
+  }
+
+  view expiresAt(): Int = expiration
+}

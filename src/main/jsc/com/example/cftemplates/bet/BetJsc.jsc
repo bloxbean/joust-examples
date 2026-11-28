@@ -1,0 +1,46 @@
+jsc 1
+package com.example.cftemplates.bet
+
+// The .jsc twin of Bet.java. CF template "bet": a two-player wager settled by an oracle key. Player 1 opens the bet
+// with the stake and names the oracle and the expiration; player 2 matches the stake before the expiration; after it,
+// the oracle names the winner, who takes the pot. The CF mint policy's checks are the init's, the empty player 2 is
+// an Option, and the pot doubling is "received == stake" (the generated validator checks the exact value).
+contract BetJsc(maxDatumBytes = 160) {
+  state { player1: Key, player2: Option<Key>, oracle: Key, stake: Int, expiration: Int }
+
+  // Player 1 stakes and names the oracle and the expiration.
+  init(oracle: Key, expiration: Int) payable {
+    require(received > 0, "stake some ada")
+    require(oracle != caller, "the oracle cannot be a player")
+    require(before(expiration), "the expiration must be in the future")
+    return { player1: caller, player2: None, oracle, stake: received, expiration }
+  }
+
+  // Player 2 matches the stake before the expiration.
+  action join() payable before expiration {
+    require(player2 == None, "the bet already has two players")
+    require(caller != player1 && caller != oracle, "the joiner cannot be player 1 or the oracle")
+    require(received == stake, "match the stake exactly")
+    return { ...state, player2: Some(caller) }
+  }
+
+  // After the expiration the oracle names the winner, who takes the pot.
+  destroy announce(winner: Key) only oracle after expiration {
+    match player2 {
+      Some(second) => {
+        require(winner == player1 || winner == second, "the winner must be a player")
+        pay(winner, balance)
+      }
+      None => require(false, "nobody joined the bet")
+    }
+  }
+
+  // Player 1 takes the stake back while nobody has joined.
+  destroy cancel() only player1 {
+    require(player2 == None, "player 2 has joined")
+    pay(player1, balance)
+  }
+
+  view joined(): Bool = player2 != None
+  view pot(): Int = player2 == None ? stake : 2 * stake
+}

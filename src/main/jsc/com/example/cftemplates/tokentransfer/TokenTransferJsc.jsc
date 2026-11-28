@@ -1,0 +1,40 @@
+jsc 1
+package com.example.cftemplates.tokentransfer
+
+import { isEmpty } from "std/value"
+
+// The .jsc twin of TokenTransfer.java. CF template "token transfer": tokens of one asset locked for a receiver, who
+// alone can take them; no token can leak anywhere else. Anyone deposits the asset (exactly what they declare, and
+// nothing else: accept), so the instance only ever holds that asset; only the receiver claims it, and the claim sends
+// everything to the receiver. The CF escape hatch (an input without the policy spends freely) is reclaim: an instance
+// that holds no tokens can be closed by whoever opened it.
+contract TokenTransferJsc(maxDatumBytes = 160, assetSlots = 1) {
+  state { owner: Key, receiver: Key, policy: Hash, name: Bytes }
+
+  // Opens a transfer of (policy, name) to receiver; the caller pays the deposit and may reclaim it while empty.
+  init(receiver: Key, policy: Hash, name: Bytes) {
+    return { owner: caller, receiver, policy, name }
+  }
+
+  // Anyone adds amount of the token, and optionally lovelace; any other asset is refused.
+  action deposit(amount: Int) payable {
+    require(amount > 0, "deposit some tokens")
+    accept(Value.asset(policy, name, amount))
+    return state
+  }
+
+  // The receiver takes every token and all the lovelace, the deposit included.
+  destroy claim() only receiver {
+    require(funds.held.of(policy, name) > 0, "no tokens to claim")
+    send(wallet(receiver), funds.held)
+    pay(receiver, balance)
+  }
+
+  // The escape hatch: with no tokens held, the owner closes the instance and takes its lovelace back.
+  destroy reclaim() only owner {
+    require(isEmpty(funds.held), "tokens are held: only the receiver can take them")
+    pay(owner, balance)
+  }
+
+  view receiverKey(): Key = receiver
+}

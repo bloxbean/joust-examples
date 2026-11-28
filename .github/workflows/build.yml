@@ -1,7 +1,7 @@
 name: Build
 
-# Compiles every example against the JOUST snapshot in gradle.properties (from https://repo.bloxbean.org/maven/snapshots)
-# and runs the DevKit tests against a Yaci DevKit started on the runner.
+# Compiles every example against the JOUST release in gradle.properties (joustVersion) and runs the DevKit tests
+# against a Yaci DevKit started on the runner.
 
 on:
   push:
@@ -40,10 +40,6 @@ jobs:
         run: |
           npm install -g @bloxbean/yaci-devkit
           nohup yaci-devkit up --enable-yaci-store > "$RUNNER_TEMP/yaci-devkit.log" 2>&1 &
-
-      # JOUST needs JuLC's ADR-071 (bloxbean/julc#311), not published yet: build it into mavenLocal.
-      - name: Build JuLC
-        run: bash .github/ci/build-julc.sh
 
       - name: Compile
         run: ./gradlew testClasses --stacktrace

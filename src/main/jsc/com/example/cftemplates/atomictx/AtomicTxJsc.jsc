@@ -1,0 +1,50 @@
+jsc 1
+package com.example.cftemplates.atomictx
+
+import { sha2_256, blake2b_224 } from "std/crypto"
+import { length } from "std/bytes"
+
+// The .jsc twin of AtomicTx.java. CF template "atomic transaction": a password-gated mint and an always-succeeding
+// spend, combined in one transaction to show that it lands whole or not at all. Here mint checks the password against
+// its stored sha2_256 hash and mints one token of the contract's own policy to the caller; deposit and withdraw are
+// the open spend. The atomicity demo composes a withdraw on one instance and a mint on another into one transaction
+// (Compose, in the test): a wrong password refuses the whole transaction, the withdraw included.
+contract AtomicTxJsc(maxDatumBytes = 160, assetSlots = 0) {
+  state { owner: Key, passwordHash: Bytes, tokenName: Bytes, minted: Int }
+
+  // Stores the password's sha2_256 hash (never the password); the token is named after the instance.
+  init(passwordHash: Bytes) {
+    require(length(passwordHash) == 32, "store the password's sha2_256 hash")
+    return { owner: caller, passwordHash, tokenName: blake2b_224(funds.self), minted: 0 }
+  }
+
+  // The CF minting policy: the right password mints one token, sent to the caller. The password is in the redeemer,
+  // so it is public once used (as in the CF template).
+  action mint(password: Bytes) open {
+    require(sha2_256(password) == passwordHash, "wrong password")
+    mint(tokenName, 1)
+    send(wallet(caller), Value.asset(funds.policy, tokenName, 1))
+    return { ...state, minted: minted + 1 }
+  }
+
+  // Anyone adds lovelace.
+  action deposit() payable {
+    require(received > 0, "deposit some ada")
+    return state
+  }
+
+  // The CF spend "always succeeds": anyone takes lovelace out, to themselves.
+  action withdraw(amount: Int) open {
+    require(amount > 0 && amount <= balance, "withdraw within the balance")
+    pay(caller, amount)
+    return state
+  }
+
+  // The owner ends the instance and takes what is left, the deposit included.
+  destroy close() only owner {
+    pay(owner, balance)
+  }
+
+  view tokensMinted(): Int = minted
+  view token(): Bytes = tokenName
+}

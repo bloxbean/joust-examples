@@ -79,7 +79,25 @@ public final class DevKit {
                     new DefaultScriptSupplier(backend.getScriptService()),
                     new SlotConfig(time.zeroSlot(), time.zeroTimeMs(), time.slotLengthMs())));
         }
-        return b.build();
+        StateRuntime runtime = b.build();
+        publishVerifiers(runtime);
+        return runtime;
+    }
+
+    private static boolean verifiersPublished;
+
+    /**
+     * Publishes JOUST's shared verifiers (the output and the map verifier: a reference script each, plus their stake
+     * registrations) once per DevKit, from an account funded for it. Otherwise the first call that needs one publishes
+     * it at its payer's expense, and a test's payer, funded for its own calls only, runs short (a fresh DevKit, or a new
+     * JOUST whose verifiers have new hashes). A no-op when they are on chain already.
+     */
+    private static synchronized void publishVerifiers(StateRuntime runtime) {
+        if (verifiersPublished) return;
+        var publisher = fundedAccount(200);
+        runtime.outputVerifier().ensure(publisher);
+        runtime.mapVerifier().ensure(publisher);
+        verifiersPublished = true;
     }
 
     /** A fresh account funded with {@code ada} ADA through the admin API. */
@@ -200,7 +218,10 @@ public final class DevKit {
         }
     }
 
-    /** Registers the stake credential of {@code script} (for withdraw-zero governors); returns its reward address. */
+    /**
+     * Registers the stake credential of {@code script} (for withdraw-zero governors); returns its reward address. A
+     * credential that is already registered (the same script in an earlier run) counts as registered.
+     */
     public static String registerScriptStake(com.bloxbean.cardano.client.plutus.spec.PlutusScript script, Account payer) {
         try {
             String reward = com.bloxbean.cardano.client.address.AddressProvider.getRewardAddress(script, Networks.testnet())
@@ -209,7 +230,11 @@ public final class DevKit {
             var r = new com.bloxbean.cardano.client.quicktx.QuickTxBuilder(backend()).compose(tx)
                     .withSigner(com.bloxbean.cardano.client.function.helper.SignerProviders.signerFrom(payer))
                     .completeAndWait(java.time.Duration.ofSeconds(60));
-            if (!r.isSuccessful()) throw new IllegalStateException("stake registration failed: " + r.getResponse());
+            if (!r.isSuccessful()) {
+                // A script whose hash is fixed across runs (no fresh param) stays registered from an earlier run.
+                if (String.valueOf(r.getResponse()).contains("StakeKeyRegisteredDELEG")) return reward;
+                throw new IllegalStateException("stake registration failed: " + r.getResponse());
+            }
             Thread.sleep(1500);
             return reward;
         } catch (RuntimeException e) {

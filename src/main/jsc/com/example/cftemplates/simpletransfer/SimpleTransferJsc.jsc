@@ -1,0 +1,28 @@
+jsc 1
+package com.example.cftemplates.simpletransfer
+
+// The .jsc twin of SimpleTransfer.java. CF template "simple transfer": funds locked for a designated receiver, who alone can unlock them.
+// The receiver is the instance's state (a checked 28-byte key): whoever locks the funds names it, anyone may add
+// more, and only the receiver can take everything out, which ends the instance.
+contract SimpleTransferJsc(maxDatumBytes = 64) {
+  state { receiver: Key }
+
+  // Locks the first funds for the receiver.
+  init(receiver: Key) payable {
+    require(received > 0, "lock some ada")
+    return { receiver }
+  }
+
+  // Anyone may add funds for the receiver.
+  action deposit() payable {
+    require(received > 0, "deposit some ada")
+    return state
+  }
+
+  // The receiver signs and takes everything, the deposit included.
+  destroy unlock() only receiver {
+    pay(receiver, balance)
+  }
+
+  view receiverKey(): Key = receiver
+}

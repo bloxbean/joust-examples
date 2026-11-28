@@ -1,0 +1,31 @@
+jsc 1
+package com.example.cftemplates.anonymousdata
+
+import { blake2b_256 } from "std/crypto"
+import { concat, length } from "std/bytes"
+
+// The .jsc twin of AnonymousData.java. CF template "anonymous data": commit-reveal. A record is stored under
+// id = blake2b_256(pkh ++ nonce) without saying whose it is; later the committer proves it by revealing the nonce.
+// Each commitment is an owned object under a board instance; no key is stored, so anyone may commit, and only the
+// key whose hash with the nonce gives the id can reveal (and take the object's deposit).
+contract AnonymousDataJsc(maxDatumBytes = 256) {
+  state { topic: Bytes }
+
+  owned Commitment { id: Bytes, data: Bytes }
+
+  init(topic: Bytes) {
+    return { topic }
+  }
+
+  // Anyone commits a record under an id they computed off chain.
+  owned init Commitment.commit(id: Bytes, data: Bytes) {
+    require(length(id) == 32, "the id is a 32-byte blake2b-256 hash")
+    return { id, data }
+  }
+
+  // The committer reveals the nonce: blake2b_256(caller ++ nonce) must be the id. The object's funds go to them.
+  owned destroy Commitment.reveal(nonce: Bytes) open {
+    require(blake2b_256(concat(caller, nonce)) == id, "the caller and nonce do not match the commitment")
+    pay(caller, balance)
+  }
+}

@@ -1,1 +1,16 @@
+// JOUST's Gradle plugin (org.julclang.joust) at `joustVersion` (gradle.properties), a JOUST release.
+pluginManagement {
+    repositories {
+        mavenCentral()
+        maven {
+            url = uri('https://repo.bloxbean.org/maven/releases')
+            mavenContent { releasesOnly() }
+        }
+        gradlePluginPortal()
+    }
+    plugins {
+        id 'org.julclang.joust' version providers.gradleProperty('joustVersion').get()
+    }
+}
+
 rootProject.name = 'joust-examples'

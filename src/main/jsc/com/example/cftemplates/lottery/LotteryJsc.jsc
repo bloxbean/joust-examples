@@ -1,0 +1,92 @@
+jsc 1
+package com.example.cftemplates.lottery
+
+import { blake2b_256 } from "std/crypto"
+import { length, toInt } from "std/bytes"
+
+// The .jsc twin of Lottery.java. CF template "lottery": a two-player commit-reveal game. Each player commits to
+// blake2b_256 of a secret and stakes the same amount; player 1 reveals before endReveal, player 2 before
+// endReveal + delta; the parity of the sum of the secrets (read as unsigned big-endian integers) picks the winner:
+// odd pays player 1, even player 2. A player who does not reveal in time loses the pot to the other.
+// CF's creation needs both signatures; a JOUST init has one caller, so player 1 opens the game naming player 2, who
+// joins with their commitment and the same stake.
+contract LotteryJsc(maxDatumBytes = 512) {
+  state {
+    player1: Key,
+    player2: Key,
+    commit1: Bytes,
+    commit2: Option<Bytes>,
+    n1: Option<Bytes>,
+    n2: Option<Bytes>,
+    stake: Int,
+    endReveal: Int,
+    delta: Int
+  }
+
+  // Player 1 stakes, commits and names player 2 and the reveal windows.
+  init(player2: Key, commit1: Bytes, endReveal: Int, delta: Int) payable {
+    require(received > 0, "stake some ada")
+    require(player2 != caller, "player 2 must be someone else")
+    require(length(commit1) == 32, "the commitment is a blake2b_256 hash")
+    require(delta > 0, "player 2 needs a reveal window")
+    require(before(endReveal), "the reveal deadline must be in the future")
+    return { player1: caller, player2, commit1, commit2: None, n1: None, n2: None, stake: received, endReveal, delta }
+  }
+
+  // Player 2 commits and matches the stake, before player 1's reveal deadline.
+  action join(commitment: Bytes) payable only player2 before endReveal {
+    require(commit2 == None, "player 2 has already joined")
+    require(length(commitment) == 32, "the commitment is a blake2b_256 hash")
+    require(commitment != commit1, "commit to your own secret")
+    require(received == stake, "match the stake exactly")
+    return { ...state, commit2: Some(commitment) }
+  }
+
+  // Player 1 reveals first, before endReveal.
+  action reveal1(secret: Bytes) only player1 before endReveal {
+    require(commit2 != None, "player 2 has not joined")
+    require(n1 == None, "player 1 has already revealed")
+    require(blake2b_256(secret) == commit1, "the secret does not match the commitment")
+    return { ...state, n1: Some(secret) }
+  }
+
+  // Player 2 reveals second, before endReveal + delta.
+  action reveal2(secret: Bytes) only player2 {
+    require(before(endReveal + delta), "the reveal window has closed")
+    require(n1 != None, "player 1 has not revealed")
+    require(n2 == None, "player 2 has already revealed")
+    require(commit2 == Some(blake2b_256(secret)), "the secret does not match the commitment")
+    return { ...state, n2: Some(secret) }
+  }
+
+  // Both revealed: the parity of the sum decides, and anyone may settle (the pot goes to the winner).
+  destroy settle() open {
+    require(n1 != None && n2 != None, "both players must reveal first")
+    const total = toInt(n1 ?? #) + toInt(n2 ?? #)
+    pay(total % 2 == 1 ? player1 : player2, balance)
+  }
+
+  // Player 1 did not reveal by endReveal: player 2 takes the pot.
+  destroy timeout1() only player2 after endReveal {
+    require(commit2 != None, "player 2 never joined")
+    require(n1 == None, "player 1 revealed in time")
+    pay(player2, balance)
+  }
+
+  // Player 2 did not reveal by endReveal + delta: player 1 takes the pot.
+  destroy timeout2() only player1 {
+    require(after(endReveal + delta), "player 2 can still reveal")
+    require(n1 != None, "player 1 has not revealed")
+    require(n2 == None, "player 2 revealed in time")
+    pay(player1, balance)
+  }
+
+  // Player 2 never joined: player 1 takes the stake back.
+  destroy abandon() only player1 {
+    require(commit2 == None, "player 2 has joined")
+    pay(player1, balance)
+  }
+
+  view joined(): Bool = commit2 != None
+  view revealed(): Int = (n1 == None ? 0 : 1) + (n2 == None ? 0 : 1)
+}

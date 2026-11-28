@@ -1,0 +1,49 @@
+jsc 1
+package com.example.cftemplates.crowdfund
+
+// The .jsc twin of Crowdfunding.java. CF template "crowdfund": donors fund a beneficiary toward a goal by a deadline.
+// The donors are an inline map (donor key -> lovelace) in the state. After the deadline the beneficiary withdraws
+// everything if the goal was met; otherwise each donor reclaims their own donation, and the creator closes the empty
+// campaign. CF's @Param fields (beneficiary, goal, deadline) are state set by the init, so one script serves every
+// campaign. About 20 donors fit in maxDatumBytes; reclaims only shrink the map.
+contract CrowdfundingJsc(maxDatumBytes = 1024) {
+  state { creator: Key, beneficiary: Key, goal: Int, deadline: Int, donors: Map<Key, Int> }
+
+  init(beneficiary: Key, goal: Int, deadline: Int) {
+    require(goal > 0, "the goal must be positive")
+    require(before(deadline), "the deadline must be in the future")
+    return { creator: caller, beneficiary, goal, deadline, donors: Map.empty() }
+  }
+
+  // Before the deadline anyone donates; repeat donations add to the donor's entry.
+  action donate() payable before deadline {
+    require(received > 0, "donate some ada")
+    return { ...state, donors: donors.set(caller, (donors.get(caller) ?? 0) + received) }
+  }
+
+  // The goal was met: after the deadline the beneficiary takes everything.
+  destroy withdraw() only beneficiary after deadline {
+    require(raised(donors) >= goal, "the goal was not met")
+    pay(beneficiary, balance)
+  }
+
+  // The goal was missed: after the deadline a donor takes their donation back.
+  action reclaim() open after deadline {
+    require(raised(donors) < goal, "the goal was met: no reclaims")
+    const donated = donors.get(caller) ?? 0
+    require(donated > 0, "nothing to reclaim")
+    pay(caller, donated)
+    return { ...state, donors: donors.delete(caller) }
+  }
+
+  // Every donor has reclaimed: the creator closes the campaign and takes the deposit back.
+  destroy close() only creator after deadline {
+    require(donors.isEmpty, "donors still have funds in the campaign")
+    pay(creator, balance)
+  }
+
+  fn raised(m: Map<Key, Int>): Int = m.values.sum()
+
+  view total(): Int = raised(donors)
+  view donationOf(donor: Key): Int = donors.get(donor) ?? 0
+}

@@ -1,0 +1,45 @@
+jsc 1
+package com.example.cftemplates.pricebet
+
+import contract { PriceFeedJsc } from "./PriceFeedJsc.jsc"
+
+// The .jsc twin of PriceBet.java. CF template "price bet": an owner stakes ada that the price will NOT reach a target
+// before a deadline; a player matches the stake and wins the whole pot if the feed shows price >= target in time.
+// The feed instance is pinned in the params (Instance<PriceFeedJsc>), so `win` reads exactly that feed, from a
+// reference input the validator authenticates; the feed must still be valid (before its validUntil).
+contract PriceBetJsc(maxDatumBytes = 160) {
+  params { feed: Instance<PriceFeedJsc> }
+  state { owner: Key, player: Option<Key>, targetPrice: Int, deadline: Int, stake: Int }
+
+  // The owner opens the bet with their stake.
+  init(targetPrice: Int, deadline: Int) payable {
+    require(received > 0, "stake some ada")
+    require(targetPrice > 0, "the target price must be positive")
+    return { owner: caller, player: None, targetPrice, deadline, stake: received }
+  }
+
+  // A player matches the stake exactly, before the deadline; the pot doubles.
+  action join() payable before deadline {
+    require(player == None, "the bet already has a player")
+    require(caller != owner, "the owner cannot take their own bet")
+    require(received == stake, "match the stake exactly")
+    return { ...state, player: Some(caller) }
+  }
+
+  // The player takes the pot when the pinned feed shows the target reached, before the deadline and while the
+  // feed's price is valid.
+  destroy win(quote: reads params.feed) before deadline open {
+    require(player == Some(caller), "only the player wins")
+    require(quote.price >= targetPrice, "the price has not reached the target")
+    require(before(quote.validUntil), "the feed's price has expired")
+    pay(caller, balance)
+  }
+
+  // The owner takes the pot back after the deadline, or at any time while nobody has joined.
+  destroy timeout() only owner {
+    require(player == None || after(deadline), "the bet runs until its deadline")
+    pay(owner, balance)
+  }
+
+  view hasPlayer(): Bool = player != None
+}

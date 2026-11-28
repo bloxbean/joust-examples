@@ -1,0 +1,47 @@
+jsc 1
+package com.example.cftemplates.paymentsplitter
+
+// The .jsc twin of PaymentSplitter.java. CF template "payment splitter": funds shared equally among a fixed list of
+// payees. The payees are the instance's state (distinct 28-byte keys); anyone may deposit. A payee calls release to
+// pay every payee an equal share of what the splitter holds beyond its deposit (the remainder stays), or split to
+// pay out everything and end the instance (the rounding remainder goes to the calling payee).
+contract PaymentSplitterJsc(maxDatumBytes = 512) {
+  state { payees: List<Key> }
+
+  // Locks the first funds for the payees.
+  init(payees: List<Key>) payable {
+    require(payees.length >= 1, "name at least one payee")
+    require(payees.all(p => payees.filter(q => q == p).length == 1), "payees must be distinct")
+    require(received > 0, "lock some ada")
+    return { payees }
+  }
+
+  // Anyone may add funds.
+  action deposit() payable {
+    require(received > 0, "deposit some ada")
+    return state
+  }
+
+  // A payee pays every payee balance / n; the remainder stays in the splitter.
+  action release() open {
+    require(payees.contains(caller), "only a payee can release")
+    const share = balance / payees.length
+    require(share > 0, "nothing to release")
+    for (const p of payees) {
+      pay(p, share)
+    }
+    return state
+  }
+
+  // A payee pays out everything: balance / n each, the remainder to the caller; the splitter ends.
+  destroy split() open {
+    require(payees.contains(caller), "only a payee can split")
+    const share = balance / payees.length
+    const rest = balance - share * payees.length
+    for (const p of payees) {
+      pay(p, p == caller ? share + rest : share)
+    }
+  }
+
+  view payeeCount(): Int = payees.length
+}
